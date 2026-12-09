@@ -132,3 +132,19 @@ async def test_meter_import(recorder_mock: Recorder, hass: HomeAssistant) -> Non
     await async_wait_recording_done(hass)
     assert await _monthly(hass, "vivawest:zaehler_102") == {9: (0.5, 0.5), 10: (1.0, 1.5)}
     assert await _monthly(hass, "vivawest:zaehler_301_energie") == {10: (61.5, 61.5)}
+
+
+def test_meter_series_heating_kwh_from_portal() -> None:
+    """Liefert das Portal kWh je Heizkostenverteiler, werden sie direkt übernommen
+    und ergänzen die Monate, die im Gesamtverlauf fehlen."""
+    from custom_components.vivawest.statistics import STATISTICS, stat_values
+    data = make_data()
+    data.meters["heizenergie"][0]["messwerte"].append(
+        {"monat": 3, "jahr": 2026, "verbrauchswert_delta_monatsende_kwh": 120.0})
+    data.meters["heizenergie"][1]["messwerte"].append(
+        {"monat": 3, "jahr": 2026, "verbrauchswert_delta_monatsende_kwh": 40.0})
+    series = {s.statistic_id: s for s in meter_series(data.meters, data.history)}
+    assert series["vivawest:zaehler_301_energie"].values == {(2026, 3): 120.0}
+    heating = next(s for s in STATISTICS if s.key == "heizenergie")
+    values = stat_values(heating, data.history, data.meters)
+    assert values[(2026, 3)] == 160.0 and values[(2026, 10)] == 82.0

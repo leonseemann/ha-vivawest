@@ -10,11 +10,15 @@ Abrechnungszeitraum, also das Jahr nach der neuesten Abrechnung:
 - Verbrauchskosten: tatsächlicher Monatsverbrauch des laufenden Zeitraums × Preis aus
   den Optionen. Monate ohne Werte (Rest des Jahres) werden aus dem bisherigen Verbrauch
   hochgerechnet, Heizung nach der Gradtagszahlen-Verteilung, Wasser gleichmäßig.
+- Verbrauch: Portal-Verlauf, fehlende Monate aus der Summe der Einzelzähler (bei der
+  Heizung liefert der Verlauf nur wenige Monate, die Heizkostenverteiler das ganze Jahr).
 - Fixkosten: kommen in keinen Verbrauchsdaten vor (Grundsteuer, Versicherung,
-  Grundkosten der Heizung …) und stammen deshalb aus der Prognose von Vivawest in der
-  letzten Abrechnung (sonst deren Kosten): Heizkosten 30 % (HeizkostenV § 7: 50–70 %
-  nach Verbrauch, bei älteren Gebäuden 70 %), Betriebskosten alles außer den
-  Wasser-Positionen.
+  Grundkosten der Heizung …) und stammen deshalb aus der letzten Abrechnung, auf ein
+  ganzes Jahr hochgerechnet (``KostenMv`` × ``DaysTotal`` / ``DaysMv``, z. B. bei Einzug
+  im Laufe des Jahres). Ist die Vivawest-Prognose höher, gilt sie. Heizkosten 30 %
+  (HeizkostenV § 7: 50–70 % nach Verbrauch, bei älteren Gebäuden 70 %), Betriebskosten
+  alles außer den Wasser-Positionen. Listet die Abrechnung keine Wasser-Positionen, wird
+  der Wasseranteil mit den Wasserkosten des laufenden Jahres angesetzt.
 - Fehlt ein nötiger Preis oder gibt es noch zu wenig Verbrauchsdaten, gilt die Prognose
   von Vivawest unverändert (``methode = "vivawest"``).
 """
@@ -28,7 +32,7 @@ from typing import Any
 
 from .api import VivawestData
 from .const import CONF_PRICE_HEATING, CONF_PRICE_HOT_WATER_ENERGY, CONF_PRICE_WATER
-from .statistics import STATISTICS, month_values
+from .statistics import STATISTICS, stat_values
 
 Month = tuple[int, int]
 
@@ -155,7 +159,7 @@ def prepayments(conditions: list[dict[str, Any]], condtype: str,
 def series_values(data: VivawestData, stat_key: str) -> dict[Month, float]:
     """Monatsverbrauch einer Statistik aus dem Portal-Verlauf."""
     stat = next(s for s in STATISTICS if s.key == stat_key)
-    return month_values(data.history.get(stat.uvi_type) or [], stat.field)
+    return stat_values(stat, data.history, data.meters)
 
 
 def project(values: dict[Month, float], months: list[Month],
@@ -179,8 +183,25 @@ def project(values: dict[Month, float], months: list[Month],
     return actual, actual / len(known) * len(missing)
 
 
-def _fixed_share(kind: ForecastKind, name: str, settlement: dict[str, Any]) -> float:
-    """Anteil der Kosten einer Abrechnungsart, der nicht vom Verbrauch abhängt."""
+def annual_costs(settlement: dict[str, Any]) -> float:
+    """Kosten der letzten Abrechnung auf ein ganzes Jahr hochgerechnet.
+
+    ``KostenMvPrognose`` gilt, wenn sie höher ist. Allein ist sie nicht verlässlich:
+    Bei manchen Abrechnungen enthält sie nur einzelne Positionen.
+    """
+    costs = _float(settlement.get("KostenMv"))
+    days, total = _float(settlement.get("DaysMv")), _float(settlement.get("DaysTotal"))
+    if 0 < days < total:
+        costs *= total / days
+    return max(costs, _float(settlement.get("KostenMvPrognose")))
+
+
+def _fixed_share(kind: ForecastKind, name: str, settlement: dict[str, Any],
+                 separate_water: bool) -> float | None:
+    """Anteil der Kosten einer Abrechnungsart, der nicht vom Verbrauch abhängt.
+
+    None: Die Abrechnung enthält Wasser, weist es aber nicht als Position aus.
+    """
     if kind.heating:
         return 1 - HEATING_CONSUMPTION_SHARE
     if "wasser" in name.lower():
@@ -189,6 +210,8 @@ def _fixed_share(kind: ForecastKind, name: str, settlement: dict[str, Any]) -> f
     positions = (settlement.get("Nebenkostenschluessel") or {}).get("results") or []
     water = sum(_float(p.get("KostenNkslMv")) for p in positions
                 if "wasser" in (p.get("NkslText") or "").lower())
+    if water <= 0:
+        return 1.0 if separate_water else None
     return max(1 - water / costs, 0.0) if costs > 0 else 1.0
 
 
@@ -208,11 +231,16 @@ def calculate(data: VivawestData, kind: ForecastKind, today: date,
     if monthly is None:
         return None
 
-    basis = fixed = 0.0
+    separate_water = any("wasser" in name.lower() for name in settlements)
+    basis = fixed = water_unknown = 0.0
     for name, st in settlements.items():
-        costs = _float(st.get("KostenMvPrognose")) or _float(st.get("KostenMv"))
+        costs = annual_costs(st)
         basis += costs
-        fixed += costs * _fixed_share(kind, name, st)
+        share = _fixed_share(kind, name, st, separate_water)
+        if share is None:
+            water_unknown += costs
+        else:
+            fixed += costs * share
     if basis <= 0:
         return None
 
@@ -234,6 +262,9 @@ def calculate(data: VivawestData, kind: ForecastKind, today: date,
         data_months = set(values) if data_months is None else data_months & set(values)
     if data_months is None:  # gar keine Verbrauchsdaten im Zeitraum
         method = "vivawest"
+    if method == "verbrauch" and water_unknown:
+        # Wasseranteil unbekannt: wie im laufenden Jahr angenommen, Rest ist fix
+        fixed += max(water_unknown - so_far - rest, 0.0)
 
     total_prepaid = sum(monthly.values())
     paid = sum(a for (y, m), a in monthly.items() if date(y, m, 1) <= today)

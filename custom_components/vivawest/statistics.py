@@ -175,36 +175,69 @@ def meter_deltas(meter: dict[str, Any], field: str) -> dict[Month, float]:
     return {m: max(v, 0.0) for m, v in month_values(meter.get("messwerte") or [], field).items()}
 
 
+def meter_month_sums(meters: list[dict[str, Any]], field: str) -> dict[Month, float]:
+    """Summe der Monatsverbräuche aller Zähler einer Verbrauchsart."""
+    result: dict[Month, float] = {}
+    for meter in meters:
+        for month, value in meter_deltas(meter, field).items():
+            result[month] = result.get(month, 0.0) + value
+    return {month: round(value, 4) for month, value in result.items()}
+
+
+def stat_values(
+    stat: StatDef,
+    history: dict[str, list[dict[str, Any]]],
+    meters: dict[str, list[dict[str, Any]]] | None = None,
+) -> dict[Month, float]:
+    """Monatswerte einer Statistik.
+
+    Grundlage ist der Portal-Verlauf. Monate, die dort fehlen, werden aus der Summe der
+    Einzelzähler ergänzt: Bei der Heizung liefert der Verlauf nur wenige Monate, die
+    Heizkostenverteiler dagegen das ganze Jahr.
+    """
+    values = month_values(history.get(stat.uvi_type, []), stat.field)
+    meter_field = METER_DELTA_FIELDS.get(stat.field)
+    if not meters or meter_field is None:
+        return values
+    return meter_month_sums(meters.get(stat.uvi_type) or [], meter_field) | values
+
+
+# Feld im Gesamtverlauf → Monatsverbrauch desselben Werts beim Einzelzähler
+METER_DELTA_FIELDS = {
+    "verbrauchswert": "verbrauchswert_delta_monatsende",
+    "kwh": "verbrauchswert_delta_monatsende_kwh",
+}
+
+
+def _heating_shares(
+    meter: dict[str, Any], meters: list[dict[str, Any]], totals: dict[Month, float]
+) -> dict[Month, float]:
+    """kWh eines Heizkostenverteilers ohne eigene kWh-Werte: Heizenergie des Monats
+    nach seinem Anteil an den Einheiten aller Verteiler."""
+    units = [meter_deltas(m, "verbrauchswert_delta_monatsende") for m in meters]
+    own = meter_deltas(meter, "verbrauchswert_delta_monatsende")
+    values = {}
+    for month, total in totals.items():
+        month_sum = sum(u.get(month, 0.0) for u in units)
+        if month_sum > 0 and month in own:
+            values[month] = round(total * own[month] / month_sum, 4)
+    return values
+
+
 def meter_series(
     meters: dict[str, list[dict[str, Any]]], history: dict[str, list[dict[str, Any]]]
 ) -> list[MeterSeries]:
     """Monatsverbräuche je Einzelzähler.
 
-    Wasserzähler in m³ (Warmwasser zusätzlich in kWh, sofern das Portal sie liefert).
-    Heizkostenverteiler messen nur Einheiten: Die Heizenergie des Monats (kWh) wird
-    nach ihrem Anteil an der Summe aller Verteiler aufgeteilt.
+    Wasserzähler in m³, Warmwasserzähler und Heizkostenverteiler zusätzlich in kWh
+    (vom Portal umgerechnet). Liefert das Portal für die Verteiler keine kWh, wird die
+    Heizenergie des Monats nach ihrem Anteil an den Einheiten aufgeteilt.
     """
     result: list[MeterSeries] = []
     for uvi_type, type_meters in meters.items():
         label = UVI_NAMES.get(uvi_type, uvi_type)
         valid = [m for m in type_meters if m.get("geraet", {}).get("id") is not None]
-        if uvi_type == "heizenergie":
-            totals = month_values(history.get(uvi_type, []), "kwh")
-            units = {m["geraet"]["id"]: meter_deltas(m, "verbrauchswert_delta_monatsende")
-                     for m in valid}
-            for meter in valid:
-                values = {}
-                for month, total in totals.items():
-                    month_sum = sum(u.get(month, 0.0) for u in units.values())
-                    if month_sum > 0 and month in units[meter["geraet"]["id"]]:
-                        share = units[meter["geraet"]["id"]][month] / month_sum
-                        values[month] = round(total * share, 4)
-                if values:
-                    result.append(MeterSeries(
-                        f"zaehler_{meter['geraet']['id']}_energie",
-                        f"Vivawest {label} {meter_room(meter, type_meters)}",
-                        UnitOfEnergy.KILO_WATT_HOUR, EnergyConverter.UNIT_CLASS, values))
-            continue
+        totals = month_values(history.get(uvi_type, []), "kwh")
         for meter in valid:
             meter_id, room = meter["geraet"]["id"], meter_room(meter, type_meters)
             if meter["geraet"].get("einheit") == "CBM" and (
@@ -213,9 +246,14 @@ def meter_series(
                 result.append(MeterSeries(
                     f"zaehler_{meter_id}", f"Vivawest {label} {room}",
                     UnitOfVolume.CUBIC_METERS, VolumeConverter.UNIT_CLASS, values))
-            if values := meter_deltas(meter, "verbrauchswert_delta_monatsende_kwh"):
+            heating = uvi_type == "heizenergie"
+            values = meter_deltas(meter, "verbrauchswert_delta_monatsende_kwh")
+            if not values and heating:
+                values = _heating_shares(meter, valid, totals)
+            if values:
                 result.append(MeterSeries(
-                    f"zaehler_{meter_id}_energie", f"Vivawest {label} Energie {room}",
+                    f"zaehler_{meter_id}_energie",
+                    f"Vivawest {label} {room}" if heating else f"Vivawest {label} Energie {room}",
                     UnitOfEnergy.KILO_WATT_HOUR, EnergyConverter.UNIT_CLASS, values))
     return result
 
@@ -253,7 +291,7 @@ async def async_import_statistics(
     tz = dt_util.get_default_time_zone()
     prices = prices or {}
     for stat in STATISTICS:
-        values = month_values(history.get(stat.uvi_type, []), stat.field)
+        values = stat_values(stat, history, meters)
         if not values:
             continue
         await _import_series(

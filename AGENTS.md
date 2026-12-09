@@ -103,7 +103,9 @@ Basis-URL `https://api.kundenportal.vivawest.de/rest/` (bis 11/2026: `/api/` mit
 - Einzelzähler (`meter_series()`): `vivawest:zaehler_<geraet.id>` (m³, Wasser) und
   `vivawest:zaehler_<geraet.id>_energie` (kWh, Warmwasser und Heizung) für die Einzelgeräte im
   Energie-Dashboard (Wasser, Gas ab HA 2026.12). Quelle: `verbrauchswert_delta_monatsende[_kwh]`.
-  Heizkostenverteiler (VE) bekommen die Monats-kWh aus `heizenergie` anteilig nach ihren Einheiten.
+  Heizkostenverteiler: `verbrauchswert_delta_monatsende_kwh` vom Portal, sonst Monats-kWh aus
+  `heizenergie` anteilig nach Einheiten. Die Gesamtstatistiken ergänzen fehlende Monate aus der
+  Summe der Zähler (`stat_values()`).
   IDs ebenfalls nicht ändern.
 - Metadaten mit `mean_type=StatisticMeanType.NONE` und `unit_class` (`has_mean` gibt es seit HA 2026.4 nicht mehr).
 
@@ -114,11 +116,15 @@ Basis-URL `https://api.kundenportal.vivawest.de/rest/` (bis 11/2026: `/api/` mit
 - Zeitraum = ein Jahr ab dem Tag nach dem neuesten `AbrechnungBis`. Ergebnis = Fixkosten +
   Verbrauchskosten − Vorauszahlungen (Monatsbeträge aus den Konditionen; Monate vor dem ersten
   bekannten Zeitraum bekommen dessen Betrag). > 0 = Nachzahlung, wie `AeErgebnis`.
-- Verbrauchskosten: Portal-Verlauf (`Series` → `STATISTICS`) × Preis aus den Optionen
+- Verbrauchskosten: `stat_values()` (Portal-Verlauf, fehlende Monate aus der Summe der Einzelzähler;
+  bei der Heizung kennt der Verlauf nur wenige Monate) × Preis aus den Optionen
   (`VivawestData.prices`, vom Coordinator gesetzt). Fehlende Monate: `project()` –
   Heizung nach `HEATING_PROFILE` (Gradtagszahlen, mind. `MIN_HEATING_SHARE` ‰ bekannt), sonst linear.
-- Fixkosten aus `KostenMvPrognose` (sonst `KostenMv`): Heizung `1 − HEATING_CONSUMPTION_SHARE`,
-  Betriebskosten ohne Positionen mit „wasser“. Fehlt ein Preis → `methode = "vivawest"`.
+- Fixkosten aus `annual_costs()`: `KostenMv` × `DaysTotal`/`DaysMv` (Einzug im Jahr), höchstens
+  übertroffen von `KostenMvPrognose`. Die Prognose allein ist unbrauchbar, sie enthält teils nur
+  einzelne Positionen (z. B. nur die Versicherung). Heizung `1 − HEATING_CONSUMPTION_SHARE`,
+  Betriebskosten ohne Positionen mit „wasser“; gibt es keine, gilt als Wasseranteil die
+  Wasser-Hochrechnung des laufenden Jahres. Fehlt ein Preis → `methode = "vivawest"`.
 - Bewusst kein Vorjahresvergleich: Die Prognose soll auf den aktuellen Werten beruhen.
 
 ## Sensoren (`sensor.py`)

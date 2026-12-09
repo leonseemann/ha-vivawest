@@ -88,11 +88,15 @@ Alle Sensoren gehören zum Gerät **Vivawest**.
     (Betriebskosten: Kalt- + Warmwasser in m³ × Wasserpreis; Heizkosten: Heizung und
     Warmwasser in kWh × Energiepreise). Monate ohne Werte werden aus dem bisherigen Verbrauch
     hochgerechnet: Wasser gleichmäßig, Heizung nach der üblichen Gradtagszahlen-Verteilung
-    (Januar 17 %, Juli 1,3 % des Jahresbedarfs).
+    (Januar 17 %, Juli 1,3 % des Jahresbedarfs). Monate, die im Verbrauchsverlauf fehlen,
+    kommen aus den Einzelzählern (bei der Heizung liefert das Portal den Gesamtverlauf nur
+    für wenige Monate, die Heizkostenverteiler dagegen das ganze Jahr).
   - *Fixkosten:* stehen in keinen Verbrauchsdaten (Grundsteuer, Versicherung, Müll,
-    Grundkosten der Heizung …) und kommen aus der Prognose von Vivawest in der letzten
-    Abrechnung: bei den Heizkosten 30 %, bei den Betriebskosten alles außer den
-    Wasserpositionen. Eine eigene Wasserkosten-Abrechnung zählt zu den Betriebskosten.
+    Grundkosten der Heizung …) und kommen aus den Kosten der letzten Abrechnung, auf ein
+    ganzes Jahr hochgerechnet (z. B. nach Einzug im Laufe des Jahres): bei den Heizkosten
+    30 %, bei den Betriebskosten alles außer den Wasserpositionen. Weist die Abrechnung
+    kein Wasser aus, wird der Wasseranteil wie im laufenden Jahr angesetzt. Eine eigene
+    Wasserkosten-Abrechnung zählt zu den Betriebskosten.
   - Ohne Preis (oder bei Heizung nur mit Sommermonaten) gilt die Vivawest-Prognose
     unverändert (`methode: vivawest`).
   - Attribute: `ergebnis`, `methode`, `zeitraum_von/bis`, `erwartete_kosten`, `fixkosten`,

@@ -194,5 +194,7 @@ async def test_forecast_with_prices(hass: HomeAssistant, entry, mock_client) -> 
     state = get_state(hass, "prognose_betriebskosten")
     assert state.attributes["methode"] == "verbrauch"
     assert state.attributes["monate_mit_verbrauchswerten"] == 3
-    # Keine Wasserposition in der Testabrechnung → Wasser kommt zur Vivawest-Prognose hinzu
-    assert float(state.state) == pytest.approx(1980 + 11.3 * 4 * 5 - 1790)
+    # Keine Wasserposition in der Testabrechnung → Wasseranteil wie im laufenden Jahr,
+    # die Kosten entsprechen also der Vivawest-Prognose
+    assert float(state.state) == pytest.approx(1980 - 1790)
+    assert state.attributes["fixkosten"] == pytest.approx(1980 - 11.3 * 4 * 5)

@@ -12,6 +12,11 @@ from .coordinator import VivawestConfigEntry
 TO_REDACT = {CONF_EMAIL, CONF_PASSWORD, "partner_id", "Recnnr", "IntrenoCn", "ObjnrCn", "virtual_id",
              "SessionId", "Schadensort", "TelefonDl"}
 
+# Zählerwerte ohne Bezug zur Person
+METER_FIELDS = {"monat", "jahr", "ablesedatum", "fehler_code", "verbrauchswert",
+                "verbrauchswert_delta_monatsende", "verbrauchswert_kwh",
+                "verbrauchswert_delta_monatsende_kwh"}
+
 
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: VivawestConfigEntry
@@ -25,7 +30,9 @@ async def async_get_config_entry_diagnostics(
             "history_months": {k: len(v) for k, v in data.history.items()},
             "conditions": data.conditions,
             "meters": {
-                typ: [{"geraet": m["geraet"], "messwerte": len(m["messwerte"])} for m in meters]
+                typ: [{"geraet": m["geraet"],
+                       "messwerte": [{k: v for k, v in w.items() if k in METER_FIELDS}
+                                     for w in m["messwerte"]]} for m in meters]
                 for typ, meters in data.meters.items()
             },
             "settlements": {

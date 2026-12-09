@@ -8,6 +8,7 @@ import pytest
 from custom_components.vivawest.forecast import (
     FORECAST_KINDS,
     HEATING_PROFILE,
+    annual_costs,
     billing_period,
     calculate,
     prepayments,
@@ -123,3 +124,41 @@ def test_heating_only_summer_months_falls_back() -> None:
 
 def test_no_settlement() -> None:
     assert calculate(make_data(), HK, TODAY) is None
+
+
+def test_annual_costs() -> None:
+    # Einzug im Laufe des Jahres: 350 von 365 Tagen abgerechnet → hochgerechnet;
+    # eine Prognose, die nur einzelne Positionen enthält, wird ignoriert.
+    st = {"KostenMv": 1490.1, "DaysMv": 350, "DaysTotal": 365, "KostenMvPrognose": 247.76}
+    assert annual_costs(st) == pytest.approx(1490.1 * 365 / 350)
+    # Höhere Prognose gilt
+    assert annual_costs({"KostenMv": 1500.0, "KostenMvPrognose": 1600.0}) == 1600.0
+
+
+def test_operating_costs_water_share_unknown() -> None:
+    data = make_data()
+    data.settlements["Betriebskosten"] |= {"KostenMvPrognose": 247.76, "KostenMv": 1460.0,
+                                           "DaysMv": 365, "DaysTotal": 365}
+    fc = calculate(data, BK, TODAY, WATER)
+    water = 11.3 * 4 * 5  # Aug–Okt + Hochrechnung Nov–Jul
+    assert fc.method == "verbrauch"
+    assert fc.fixed_costs == pytest.approx(1460 - water)
+    assert fc.expected_costs == pytest.approx(1460)
+
+
+def test_heating_uses_meter_months() -> None:
+    """Der Gesamtverlauf kennt nur Aug–Okt, die Heizkostenverteiler auch Jan–Jul."""
+    data = make_data()
+    data.settlements["Heizkosten"] = _heating_settlement()
+    early = {1: 300.0, 2: 250.0, 3: 200.0, 4: 120.0, 5: 50.0, 6: 10.0, 7: 10.0}
+    for month, kwh in early.items():
+        data.meters["heizenergie"][0]["messwerte"].append(
+            {"monat": month, "jahr": 2026, "verbrauchswert_delta_monatsende_kwh": kwh * 0.75})
+        data.meters["heizenergie"][1]["messwerte"].append(
+            {"monat": month, "jahr": 2026, "verbrauchswert_delta_monatsende_kwh": kwh * 0.25})
+    fc = calculate(data, HK, TODAY, HEAT)
+    heating = sum(early.values()) + 82  # Jan–Okt bekannt
+    heating_rest = heating / 719.9 * 280  # Nov + Dez nach Gradtagszahlen (Jan–Okt = 719,9 ‰)
+    expected = 1600 * 0.3 + (heating + heating_rest) * 0.12 + (160 + 480) * 0.1
+    assert fc.consumption_costs_so_far == pytest.approx(heating * 0.12 + 160 * 0.1, abs=0.01)
+    assert fc.expected_costs == pytest.approx(expected, abs=0.01)
