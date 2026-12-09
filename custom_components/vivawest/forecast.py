@@ -10,8 +10,10 @@ Abrechnungszeitraum, also das Jahr nach der neuesten Abrechnung:
 - Verbrauchskosten: tatsächlicher Monatsverbrauch des laufenden Zeitraums × Preis aus
   den Optionen. Monate ohne Werte (Rest des Jahres) werden aus dem bisherigen Verbrauch
   hochgerechnet, Heizung nach der Gradtagszahlen-Verteilung, Wasser gleichmäßig.
-- Verbrauch: Portal-Verlauf, fehlende Monate aus der Summe der Einzelzähler (bei der
-  Heizung liefert der Verlauf nur wenige Monate, die Heizkostenverteiler das ganze Jahr).
+- Verbrauch: Portal-Verlauf, fehlende Monate aus der Summe der Einzelzähler. Bei der
+  Heizung beginnen die Monatswerte oft erst mitten im Zeitraum. Weil die
+  Heizkostenverteiler ab dem Stichtag zählen, steckt der Verbrauch davor im ersten
+  Zählerstand (``consumption_before_readings()``).
 - Fixkosten: kommen in keinen Verbrauchsdaten vor (Grundsteuer, Versicherung,
   Grundkosten der Heizung …) und stammen deshalb aus der letzten Abrechnung, auf ein
   ganzes Jahr hochgerechnet (``KostenMv`` × ``DaysTotal`` / ``DaysMv``, z. B. bei Einzug
@@ -52,6 +54,8 @@ class Series:
     stat_key: str  # Key in STATISTICS
     price_key: str  # Option mit dem Preis pro Einheit
     seasonal: bool  # Heizung: Hochrechnung nach Gradtagszahlen
+    # Verbrauch vor der ersten Monatsablesung aus dem Zählerstand ergänzen (Heizkostenverteiler)
+    readings_from_start: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -71,7 +75,8 @@ FORECAST_KINDS = (
         Series(stat_key="warmwasser", price_key=CONF_PRICE_WATER, seasonal=False),
     )),
     ForecastKind(key="prognose_heizkosten", condtype="4010", heating=True, series=(
-        Series(stat_key="heizenergie", price_key=CONF_PRICE_HEATING, seasonal=True),
+        Series(stat_key="heizenergie", price_key=CONF_PRICE_HEATING, seasonal=True,
+               readings_from_start=True),
         Series(stat_key="warmwasser_energie", price_key=CONF_PRICE_HOT_WATER_ENERGY, seasonal=False),
     )),
 )
@@ -162,6 +167,35 @@ def series_values(data: VivawestData, stat_key: str) -> dict[Month, float]:
     return stat_values(stat, data.history, data.meters)
 
 
+def consumption_before_readings(meters: list[dict[str, Any]], months: list[Month],
+                                known: set[Month]) -> dict[Month, float]:
+    """Verbrauch der Monate vor der ersten Monatsablesung im Zeitraum.
+
+    Heizkostenverteiler zählen ab dem Stichtag, also ab Beginn des Abrechnungszeitraums.
+    Liefert das Portal Monatswerte erst ab einem späteren Monat, steckt der Verbrauch davor
+    im ersten Zählerstand (Stand − Monatsverbrauch). Er wird nach Gradtagszahlen auf die
+    Monate davor verteilt, die noch keinen Wert haben (``known``).
+    """
+    period = set(months)
+    before, first = 0.0, None
+    for meter in meters:
+        readings = [e for e in meter.get("messwerte") or []
+                    if e.get("verbrauchswert_kwh") is not None and e.get("jahr") and e.get("monat")
+                    and (int(e["jahr"]), int(e["monat"])) in period]
+        if not readings:
+            continue
+        entry = min(readings, key=lambda e: (int(e["jahr"]), int(e["monat"])))
+        before += _float(entry["verbrauchswert_kwh"]) - _float(
+            entry.get("verbrauchswert_delta_monatsende_kwh"))
+        month = (int(entry["jahr"]), int(entry["monat"]))
+        first = month if first is None else min(first, month)
+    earlier = [m for m in months if first is not None and m < first and m not in known]
+    weight = sum(HEATING_PROFILE[m] for _, m in earlier)
+    if before <= 0 or weight <= 0:
+        return {}
+    return {m: before * HEATING_PROFILE[m[1]] / weight for m in earlier}
+
+
 def project(values: dict[Month, float], months: list[Month],
             seasonal: bool) -> tuple[float, float] | None:
     """(Verbrauch bisher, hochgerechneter Verbrauch der Monate ohne Wert) im Zeitraum.
@@ -250,6 +284,10 @@ def calculate(data: VivawestData, kind: ForecastKind, today: date,
     method = "verbrauch"
     for series in kind.series:
         values = {m: v for m, v in series_values(data, series.stat_key).items() if m in monthly}
+        if series.readings_from_start and values:
+            stat = next(s for s in STATISTICS if s.key == series.stat_key)
+            values = consumption_before_readings(
+                data.meters.get(stat.uvi_type) or [], months, set(values)) | values
         if not values:
             continue
         price = _float(prices.get(series.price_key))

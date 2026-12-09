@@ -89,8 +89,9 @@ Alle Sensoren gehören zum Gerät **Vivawest**.
     Warmwasser in kWh × Energiepreise). Monate ohne Werte werden aus dem bisherigen Verbrauch
     hochgerechnet: Wasser gleichmäßig, Heizung nach der üblichen Gradtagszahlen-Verteilung
     (Januar 17 %, Juli 1,3 % des Jahresbedarfs). Monate, die im Verbrauchsverlauf fehlen,
-    kommen aus den Einzelzählern (bei der Heizung liefert das Portal den Gesamtverlauf nur
-    für wenige Monate, die Heizkostenverteiler dagegen das ganze Jahr).
+    kommen aus den Einzelzählern. Bei der Heizung beginnen die Monatswerte oft erst mitten im
+    Jahr. Weil die Heizkostenverteiler ab dem Stichtag zählen, steckt der Verbrauch davor im
+    ersten Zählerstand und wird nach Gradtagszahlen auf die Monate davor verteilt.
   - *Fixkosten:* stehen in keinen Verbrauchsdaten (Grundsteuer, Versicherung, Müll,
     Grundkosten der Heizung …) und kommen aus den Kosten der letzten Abrechnung, auf ein
     ganzes Jahr hochgerechnet (z. B. nach Einzug im Laufe des Jahres): bei den Heizkosten

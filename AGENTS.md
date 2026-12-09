@@ -117,7 +117,10 @@ Basis-URL `https://api.kundenportal.vivawest.de/rest/` (bis 11/2026: `/api/` mit
   Verbrauchskosten − Vorauszahlungen (Monatsbeträge aus den Konditionen; Monate vor dem ersten
   bekannten Zeitraum bekommen dessen Betrag). > 0 = Nachzahlung, wie `AeErgebnis`.
 - Verbrauchskosten: `stat_values()` (Portal-Verlauf, fehlende Monate aus der Summe der Einzelzähler;
-  bei der Heizung kennt der Verlauf nur wenige Monate) × Preis aus den Optionen
+  bei der Heizung kennt der Verlauf nur wenige Monate) × Preis. Heizung zusätzlich
+  `consumption_before_readings()`: Heizkostenverteiler zählen ab dem Stichtag, der erste Zählerstand
+  im Zeitraum (`verbrauchswert_kwh` − Monatsverbrauch) ist der Verbrauch der Monate ohne Monatswert
+  (im Portal `fehler_code`), verteilt nach `HEATING_PROFILE` aus den Optionen
   (`VivawestData.prices`, vom Coordinator gesetzt). Fehlende Monate: `project()` –
   Heizung nach `HEATING_PROFILE` (Gradtagszahlen, mind. `MIN_HEATING_SHARE` ‰ bekannt), sonst linear.
 - Fixkosten aus `annual_costs()`: `KostenMv` × `DaysTotal`/`DaysMv` (Einzug im Jahr), höchstens

@@ -162,3 +162,18 @@ def test_heating_uses_meter_months() -> None:
     expected = 1600 * 0.3 + (heating + heating_rest) * 0.12 + (160 + 480) * 0.1
     assert fc.consumption_costs_so_far == pytest.approx(heating * 0.12 + 160 * 0.1, abs=0.01)
     assert fc.expected_costs == pytest.approx(expected, abs=0.01)
+
+
+def test_heating_consumption_before_first_reading() -> None:
+    """Monatswerte erst ab Oktober, der Zählerstand enthält den Verbrauch seit Januar."""
+    data = make_data()
+    data.settlements["Heizkosten"] = _heating_settlement()
+    for meter, stand, delta in zip(data.meters["heizenergie"], (450.0, 150.0), (61.5, 20.5)):
+        reading = next(m for m in meter["messwerte"] if m.get("monat") == 10)
+        reading |= {"verbrauchswert_kwh": stand, "verbrauchswert_delta_monatsende_kwh": delta}
+    # Vor Oktober: 450 + 150 − 82 = 518 kWh, verteilt auf Jan–Jul (Aug/Sep kennt der Verlauf: 0)
+    fc = calculate(data, HK, TODAY, HEAT)
+    known = 518 + 82
+    heating_rest = known / 719.9 * 280  # Nov + Dez
+    expected = 1600 * 0.3 + (known + heating_rest) * 0.12 + (160 + 480) * 0.1
+    assert fc.expected_costs == pytest.approx(expected, abs=0.01)
