@@ -43,7 +43,8 @@ class VivawestCoordinator(DataUpdateCoordinator[VivawestData]):
             raise UpdateFailed(str(err)) from err
 
         try:
-            await async_import_statistics(self.hass, data.history, self.config_entry.options)
+            await async_import_statistics(
+                self.hass, data.history, self.config_entry.options, data.meters)
         except Exception:  # noqa: BLE001 – Statistik darf die Sensoren nicht blockieren
             LOGGER.exception("Statistik-Import fehlgeschlagen")
         data.prices = dict(self.config_entry.options)

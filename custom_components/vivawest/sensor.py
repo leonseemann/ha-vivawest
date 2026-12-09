@@ -23,6 +23,7 @@ from homeassistant.util import dt as dt_util, slugify
 from .api import VivawestData
 from .const import DOMAIN
 from .forecast import FORECAST_KINDS, ForecastKind, calculate
+from .statistics import meter_room
 from .coordinator import VivawestConfigEntry, VivawestCoordinator
 
 
@@ -392,15 +393,12 @@ def meter_descriptions(data: VivawestData) -> list[VivawestSensorDescription]:
     """Ein Sensor je Einzelzähler (Zählerstand), bei Warmwasser zusätzlich in kWh."""
     result = []
     for uvi_type, meters in data.meters.items():
-        rooms = [m["geraet"].get("raum") for m in meters]
         for meter in meters:
             geraet = meter["geraet"]
             meter_id = geraet.get("id")
             if meter_id is None:
                 continue
-            room = geraet.get("raum") or str(geraet.get("nr") or meter_id)
-            if rooms.count(geraet.get("raum")) > 1:  # mehrere Zähler im selben Raum
-                room = f"{room} {geraet.get('nr') or meter_id}"
+            room = meter_room(meter, meters)
             unit, device_class = METER_UNITS.get(geraet.get("einheit"), ("VE", None))
             result.append(VivawestSensorDescription(
                 key=f"zaehler_{meter_id}",

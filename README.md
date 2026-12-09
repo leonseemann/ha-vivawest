@@ -118,6 +118,22 @@ gleichmäßig verteilt werden, sind Tages- und Wochenwerte Durchschnittswerte. D
 Monatssummen stimmen genau. Korrigiert Vivawest einen Monat nachträglich, wird er
 beim nächsten Abruf neu importiert.
 
+### Aufteilung nach Räumen (Einzelgeräte)
+
+Für jeden Einzelzähler entsteht zusätzlich eine Statistik. Damit lässt sich der
+Verbrauch im Energie-Dashboard nach Räumen aufschlüsseln:
+
+| Statistik | Einheit | Bereich im Energie-Dashboard |
+|---|---|---|
+| `vivawest:zaehler_<id>` (Kalt-/Warmwasserzähler) | m³ | Einzelne Wassergeräte |
+| `vivawest:zaehler_<id>_energie` (Warmwasserzähler) | kWh | Einzelne Gasgeräte |
+| `vivawest:zaehler_<id>_energie` (Heizkostenverteiler) | kWh | Einzelne Gasgeräte (ab HA 2026.12) |
+
+Die Namen enthalten Art und Raum, z. B. „Vivawest Kaltwasser Bad“ oder „Vivawest Heizung
+Wohnzimmer“. Heizkostenverteiler messen nur Einheiten, keine kWh. Die Heizenergie eines
+Monats wird deshalb nach dem Anteil jedes Heizkörpers an den Einheiten aufgeteilt.
+Die Summe aller Zähler entspricht dem Gesamtverbrauch.
+
 ### Kosten im Energie-Dashboard
 
 Für importierte Statistiken bietet das Energie-Dashboard **keinen festen Preis** an (die

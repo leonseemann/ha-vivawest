@@ -143,6 +143,84 @@ def plan_import(
 
 
 # ---------------------------------------------------------------------------
+# Einzelzähler (Energie-Dashboard: „Einzelne Wasser-/Gasgeräte“)
+# ---------------------------------------------------------------------------
+UVI_NAMES = {"kaltwasser": "Kaltwasser", "warmwasser": "Warmwasser", "heizenergie": "Heizung"}
+
+
+@dataclass(frozen=True)
+class MeterSeries:
+    key: str  # zaehler_<id> (m³) bzw. zaehler_<id>_energie (kWh)
+    name: str
+    unit: str
+    unit_class: str
+    values: dict[Month, float]
+
+    @property
+    def statistic_id(self) -> str:
+        return f"{DOMAIN}:{self.key}"
+
+
+def meter_room(meter: dict[str, Any], meters: list[dict[str, Any]]) -> str:
+    """Raumname eines Zählers, bei mehreren Zählern im selben Raum mit Zählernummer."""
+    geraet = meter["geraet"]
+    room = geraet.get("raum") or str(geraet.get("nr") or geraet.get("id"))
+    if [m["geraet"].get("raum") for m in meters].count(geraet.get("raum")) > 1:
+        room = f"{room} {geraet.get('nr') or geraet.get('id')}"
+    return room
+
+
+def meter_deltas(meter: dict[str, Any], field: str) -> dict[Month, float]:
+    """Monatsverbrauch eines Zählers; negative Werte (Zählertausch) zählen als 0."""
+    return {m: max(v, 0.0) for m, v in month_values(meter.get("messwerte") or [], field).items()}
+
+
+def meter_series(
+    meters: dict[str, list[dict[str, Any]]], history: dict[str, list[dict[str, Any]]]
+) -> list[MeterSeries]:
+    """Monatsverbräuche je Einzelzähler.
+
+    Wasserzähler in m³ (Warmwasser zusätzlich in kWh, sofern das Portal sie liefert).
+    Heizkostenverteiler messen nur Einheiten: Die Heizenergie des Monats (kWh) wird
+    nach ihrem Anteil an der Summe aller Verteiler aufgeteilt.
+    """
+    result: list[MeterSeries] = []
+    for uvi_type, type_meters in meters.items():
+        label = UVI_NAMES.get(uvi_type, uvi_type)
+        valid = [m for m in type_meters if m.get("geraet", {}).get("id") is not None]
+        if uvi_type == "heizenergie":
+            totals = month_values(history.get(uvi_type, []), "kwh")
+            units = {m["geraet"]["id"]: meter_deltas(m, "verbrauchswert_delta_monatsende")
+                     for m in valid}
+            for meter in valid:
+                values = {}
+                for month, total in totals.items():
+                    month_sum = sum(u.get(month, 0.0) for u in units.values())
+                    if month_sum > 0 and month in units[meter["geraet"]["id"]]:
+                        share = units[meter["geraet"]["id"]][month] / month_sum
+                        values[month] = round(total * share, 4)
+                if values:
+                    result.append(MeterSeries(
+                        f"zaehler_{meter['geraet']['id']}_energie",
+                        f"Vivawest {label} {meter_room(meter, type_meters)}",
+                        UnitOfEnergy.KILO_WATT_HOUR, EnergyConverter.UNIT_CLASS, values))
+            continue
+        for meter in valid:
+            meter_id, room = meter["geraet"]["id"], meter_room(meter, type_meters)
+            if meter["geraet"].get("einheit") == "CBM" and (
+                values := meter_deltas(meter, "verbrauchswert_delta_monatsende")
+            ):
+                result.append(MeterSeries(
+                    f"zaehler_{meter_id}", f"Vivawest {label} {room}",
+                    UnitOfVolume.CUBIC_METERS, VolumeConverter.UNIT_CLASS, values))
+            if values := meter_deltas(meter, "verbrauchswert_delta_monatsende_kwh"):
+                result.append(MeterSeries(
+                    f"zaehler_{meter_id}_energie", f"Vivawest {label} Energie {room}",
+                    UnitOfEnergy.KILO_WATT_HOUR, EnergyConverter.UNIT_CLASS, values))
+    return result
+
+
+# ---------------------------------------------------------------------------
 # Recorder-Zugriff
 # ---------------------------------------------------------------------------
 async def _existing_month_sums(
@@ -164,6 +242,7 @@ async def async_import_statistics(
     hass: HomeAssistant,
     history: dict[str, list[dict[str, Any]]],
     prices: Mapping[str, Any] | None = None,
+    meters: dict[str, list[dict[str, Any]]] | None = None,
 ) -> None:
     """Importiert neue/geänderte Monate aller Statistiken.
 
@@ -202,6 +281,19 @@ async def async_import_statistics(
                 statistic_id=f"{stat.statistic_id}_kosten",
                 unit_class=None,
                 unit_of_measurement=hass.config.currency,
+            ),
+        )
+    for series in meter_series(meters or {}, history):
+        await _import_series(
+            hass, tz, series.values,
+            StatisticMetaData(
+                mean_type=StatisticMeanType.NONE,
+                has_sum=True,
+                name=series.name,
+                source=DOMAIN,
+                statistic_id=series.statistic_id,
+                unit_class=series.unit_class,
+                unit_of_measurement=series.unit,
             ),
         )
 

@@ -100,6 +100,11 @@ Basis-URL `https://api.kundenportal.vivawest.de/rest/` (bis 11/2026: `/api/` mit
   Optionen (`OptionsFlowWithReload`, Keys `CONF_PRICE_*` in `const.py`, `StatDef.price_key`) Preise
   gesetzt, entsteht zusätzlich `<id>_kosten` (Monatswert × Preis, Einheit `hass.config.currency`,
   `unit_class=None`). Gleicher Import über `_import_series()`; Preisänderung → alle API-Monate neu.
+- Einzelzähler (`meter_series()`): `vivawest:zaehler_<geraet.id>` (m³, Wasser) und
+  `vivawest:zaehler_<geraet.id>_energie` (kWh, Warmwasser und Heizung) für die Einzelgeräte im
+  Energie-Dashboard (Wasser, Gas ab HA 2026.12). Quelle: `verbrauchswert_delta_monatsende[_kwh]`.
+  Heizkostenverteiler (VE) bekommen die Monats-kWh aus `heizenergie` anteilig nach ihren Einheiten.
+  IDs ebenfalls nicht ändern.
 - Metadaten mit `mean_type=StatisticMeanType.NONE` und `unit_class` (`has_mean` gibt es seit HA 2026.4 nicht mehr).
 
 ## Abrechnungsprognose (`forecast.py`)

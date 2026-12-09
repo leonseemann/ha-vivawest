@@ -17,6 +17,7 @@ from homeassistant.util import dt as dt_util
 from custom_components.vivawest.statistics import (
     async_import_statistics,
     distribute,
+    meter_series,
     month_hours,
     plan_import,
 )
@@ -101,3 +102,33 @@ async def test_cost_statistics(recorder_mock: Recorder, hass: HomeAssistant) -> 
     await async_import_statistics(hass, data.history, {"preis_wasser": 6.0})
     await async_wait_recording_done(hass)
     assert (await _monthly(hass, "vivawest:kaltwasser_kosten"))[10] == (21.0, 51.0)
+
+
+def test_meter_series() -> None:
+    data = make_data()
+    series = {s.statistic_id: s for s in meter_series(data.meters, data.history)}
+    assert series.keys() == {
+        "vivawest:zaehler_101", "vivawest:zaehler_102", "vivawest:zaehler_201",
+        "vivawest:zaehler_201_energie", "vivawest:zaehler_301_energie",
+        "vivawest:zaehler_302_energie"}
+    assert series["vivawest:zaehler_101"].name == "Vivawest Kaltwasser Bad"
+    assert series["vivawest:zaehler_101"].values == {(2026, 9): 1.1, (2026, 10): 2.5}
+    assert series["vivawest:zaehler_201_energie"].unit == "kWh"
+    # Einzelzähler ergeben zusammen den Gesamtverbrauch
+    for month, total in ((9, 1.6), (10, 3.5)):
+        assert sum(series[f"vivawest:zaehler_{i}"].values[(2026, month)]
+                   for i in (101, 102)) == pytest.approx(total)
+    # Heizenergie (82 kWh) nach Einheiten aufgeteilt (30 : 10)
+    assert series["vivawest:zaehler_301_energie"].name == "Vivawest Heizung Wohnzimmer H-1"
+    assert series["vivawest:zaehler_301_energie"].values == {(2026, 10): 61.5}
+    assert series["vivawest:zaehler_302_energie"].values == {(2026, 10): 20.5}
+
+
+async def test_meter_import(recorder_mock: Recorder, hass: HomeAssistant) -> None:
+    await hass.config.async_update(time_zone="Europe/Berlin")
+    data = make_data()
+
+    await async_import_statistics(hass, data.history, None, data.meters)
+    await async_wait_recording_done(hass)
+    assert await _monthly(hass, "vivawest:zaehler_102") == {9: (0.5, 0.5), 10: (1.0, 1.5)}
+    assert await _monthly(hass, "vivawest:zaehler_301_energie") == {10: (61.5, 61.5)}
